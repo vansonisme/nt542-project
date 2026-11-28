@@ -27,7 +27,7 @@ Parameters:
   # --- Key pair dùng để SSH vào máy (phải tồn tại sẵn trong region) ---
   KeyName:
     Type: AWS::EC2::KeyPair::KeyName
-    Default: 4444 # Change to your key
+    Default: academy # Change to your key
     Description: Name of an existing EC2 key pair.
 
   # --- Dải IP được phép SSH vào máy Load balancer (nên đặt là IP của bạn, dạng x.x.x.x/32) ---
