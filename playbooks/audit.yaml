@@ -31,13 +31,27 @@
         if ('all' in requested_cis)
         else requested_cis
       }}
+
   pre_tasks:
+    - name: Kiểm tra tên file báo cáo
+      any_errors_fatal: true
+      ansible.builtin.assert:
+        that:
+          - report_file is string
+          - report_file is match('^(?!/).+[.]csv$')
+          - "'..' not in report_file.split('/')"
+        fail_msg: "report_file phải là tên file .csv hoặc đường dẫn tương đối trong dự án."
+        quiet: true
+      when: report_file is defined
+      run_once: true
+
     - name: Lưu danh sách host của lượt chạy
       ansible.builtin.set_fact:
         run_hosts: "{{ ansible_play_hosts_all }}"
       run_once: true
       delegate_to: localhost
       delegate_facts: true
+
     - name: Kiểm tra danh sách CIS
       ansible.builtin.assert:
         that:
@@ -49,6 +63,7 @@
           {{ cis_ids | difference(all_cis) }}.
           Hiện có: {{ all_cis }}
         quiet: true
+
   tasks:
     - name: Chạy các script CIS audit
       ansible.builtin.script: "{{ audit_dir }}/audit_{{ item }}.sh"
@@ -60,26 +75,18 @@
       register: audit_results
       changed_when: false
       failed_when: false
-    - name: Tạo nội dung báo cáo Audit
+
+    - name: Lưu các mục CIS có kết quả FAIL
       ansible.builtin.set_fact:
-        report_text: |
-          ========== AUDIT REPORT - SERVER: {{ inventory_hostname }} ==========
-          {% for res in audit_results.results %}
-          {{ '─' * 40 }}
-          CIS Check: {{ res.item }}
-          {% for line in res.stdout_lines | default([]) %}
-            {{ line }}
-          {% endfor %}
-          {% endfor %}
-          {{ '─' * 40 }}
-          TỔNG KẾT: {{ pass_count }} PASS | {{ fail_count }} FAIL
-      vars:
-        all_lines: "{{ audit_results.results | map(attribute='stdout_lines', default=[]) | flatten }}"
-        pass_count: "{{ all_lines | select('match', '^\\[PASS\\]') | list | length }}"
-        fail_count: "{{ all_lines | select('match', '^\\[FAIL\\]') | list | length }}"
-    - name: In báo cáo Audit
-      ansible.builtin.debug:
-        msg: "{{ report_text.rstrip().split('\n') }}"
+        failed_cis: >-
+          {%- set failed = namespace(ids=[]) -%}
+          {%- for result in audit_results.results -%}
+          {%- if result.stdout_lines | default([]) | select('match', '^\\[FAIL\\]') | list | length > 0 -%}
+          {%- set failed.ids = failed.ids + [result.item | string] -%}
+          {%- endif -%}
+          {%- endfor -%}
+          {{ failed.ids | unique | list }}
+
     - name: Tạo CSV rows
       vars:
         cis_catalog: "{{ lookup('ansible.builtin.file', project_dir ~ '/cis_catalog.json') | from_json }}"
@@ -98,38 +105,67 @@
           {% set rows.items = rows.items + [fields] %}
           {% endfor %}
           {% endfor %}
-          {% for fields in rows.items | sort(attribute='3,4') %}
+          {% for fields in rows.items | sort(attribute='3,4') | sort(attribute='5', reverse=true) %}
           {% for field in fields %}"{{ field | string | replace('"', '""') }}"{% if not loop.last %},{% endif %}{% endfor %}{{ '%c' | format(10) -}}
           {% endfor %}
+
 - name: Generate Audit Reports
   hosts: localhost
   gather_facts: false
   vars:
-    report_dir: "{{ playbook_dir | dirname }}/reports"
+    report_root: "{{ playbook_dir | dirname }}"
+    report_path: "{{ report_root }}/{{ report_name if '/' in report_name else 'reports/' ~ report_name }}"
     run_hosts: "{{ hostvars['localhost']['run_hosts'] | default([]) }}"
+
   tasks:
-    - name: Tạo thư mục reports
+    - name: Đặt tên báo cáo Audit
+      ansible.builtin.set_fact:
+        report_name: >-
+          {{ report_file if report_file is defined else 'audit_report_' ~
+              lookup('ansible.builtin.pipe', 'TZ=Asia/Ho_Chi_Minh date +%Y-%m-%d_%H-%M') ~ '.csv' }}
+
+    - name: Tạo thư mục chứa báo cáo
       ansible.builtin.file:
-        path: "{{ report_dir }}"
+        path: "{{ report_path | dirname }}"
         state: directory
         mode: '0755'
-    - name: Lưu báo cáo riêng từng server
-      ansible.builtin.copy:
-        dest: "{{ report_dir }}/audit_{{ item }}.txt"
-        content: "{{ hostvars[item].report_text }}"
-      loop: "{{ run_hosts }}"
-      loop_control:
-        label: "{{ item }}"
-      when: hostvars[item].report_text is defined
+      when: report_path | dirname != report_root
+
     - name: Xuất CSV tổng hợp Audit
       ansible.builtin.copy:
-        dest: "{{ report_dir }}/audit_report.csv"
+        dest: "{{ report_path }}"
+        mode: '0644'
         content: |
           Server,ID,Name,Level,Type,Status,Message,Current,Expected
-          {% for h in run_hosts if hostvars[h].csv_rows is defined and hostvars[h].csv_rows | trim | length > 0 %}
-          {% if not loop.first %}
+          {% for h in run_hosts | sort if hostvars[h].csv_rows is defined and hostvars[h].csv_rows | trim | length > 0 %}
+          {{ hostvars[h].csv_rows | trim }}
+          {% if not loop.last %}
           ,,,,,,,,
           {% endif %}
-          {{ hostvars[h].csv_rows | trim }}
           {% endfor %}
 
+    - name: Hiển thị kết quả Audit
+      vars:
+        remediate_cis: >-
+          {{ query('fileglob', (playbook_dir | dirname) ~ '/scripts/remediate/remediate_*.sh')
+             | map('basename') | map('regex_replace', '^remediate_|[.]sh$', '') | list }}
+        remediation_plan: >-
+          {%- set selected = namespace(entries=[]) -%}
+          {%- for host in run_hosts | sort -%}
+          {%- set ids = hostvars[host].failed_cis | default([]) | intersect(remediate_cis) | community.general.version_sort -%}
+          {%- if ids -%}
+          {%- set selected.entries = selected.entries + [(host, ids)] -%}
+          {%- endif -%}
+          {%- endfor -%}
+          {{ dict(selected.entries) }}
+
+        cis_lists: "{{ remediation_plan.values() | list }}"
+        remediation_command: >-
+          {%- if remediation_plan.keys() | sort == groups['all'] | sort
+                 and cis_lists | select('equalto', cis_lists | first) | list | length == cis_lists | length -%}
+          ansible-playbook playbooks/remediate.yaml -e {{ ('cis=' ~ (cis_lists[0] | join(','))) | quote }}
+          {%- else -%}
+          ansible-playbook playbooks/remediate.yaml -e {{ {'plan': remediation_plan} | to_json | quote }}
+          {%- endif -%}
+      ansible.builtin.debug:
+        msg: "{{ [report_name, remediation_command] if remediation_plan else report_name }}"

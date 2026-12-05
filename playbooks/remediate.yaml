@@ -19,26 +19,55 @@
         | list
         | community.general.version_sort
       }}
-    requested_cis: >-
-      {{
-        (plan[inventory_hostname] | default([]) | map('string') | list)
-        if plan is defined
-        else ((cis | default('all') | string).split(',') | map('trim') | list)
-      }}
-    cis_ids: >-
-      {{
-        all_cis
-        if ('all' in requested_cis)
-        else requested_cis
-      }}
+    shared_cis: "{{ (cis | default('all') | string).split(',') | map('trim') | list }}"
+    cis_by_host: >-
+      {%- set selection = namespace(entries=[]) -%}
+      {%- for host in ansible_play_hosts_all -%}
+      {%- set requested = (plan[host] | default([]) | map('string') | list) if plan is defined else shared_cis -%}
+      {%- set selection.entries = selection.entries + [(host, all_cis if 'all' in requested else requested)] -%}
+      {%- endfor -%}
+      {{ dict(selection.entries) }}
+    cis_ids: "{{ cis_by_host[inventory_hostname] }}"
+
   pre_tasks:
-    - name: Lưu danh sách host của lượt chạy
-      ansible.builtin.set_fact:
-        run_hosts: "{{ ansible_play_hosts_all }}"
+    - name: Chờ xác nhận
+      vars:
+        confirmation_hosts: "{{ ansible_play_hosts_all | sort }}"
+        cis_lists: "{{ confirmation_hosts | map('extract', cis_by_host) | list }}"
+      ansible.builtin.pause:
+        prompt: |-
+          Xác nhận chạy remediation trên {{ confirmation_hosts | length }} server:
+          {% if cis_lists | select('equalto', cis_lists | first) | list | length == cis_lists | length %}
+            Server: {{ confirmation_hosts | join(', ') }}
+            CIS ({{ cis_lists[0] | length }} mục): {{ cis_lists[0] | join(', ') }}
+          {% else %}
+          {% for host in confirmation_hosts %}
+            {{ host }}: {{ cis_by_host[host] | join(', ') }}
+          {% endfor %}
+          {% endif %}
+
+          Nhập yes để tiếp tục, hoặc nhấn Enter để hủy
+      register: remediation_confirmation
       run_once: true
-      delegate_to: localhost
-      delegate_facts: true
+
+    - name: Dừng lượt remediation nếu chưa xác nhận
+      ansible.builtin.meta: end_play
+      when: remediation_confirmation.user_input | default('') | trim != 'yes'
+
+    - name: Kiểm tra tên file báo cáo
+      any_errors_fatal: true
+      ansible.builtin.assert:
+        that:
+          - report_file is string
+          - report_file is match('^(?!/).+[.]csv$')
+          - "'..' not in report_file.split('/')"
+        fail_msg: "report_file phải là tên file .csv hoặc đường dẫn tương đối trong dự án."
+        quiet: true
+      when: report_file is defined
+      run_once: true
+
     - name: Kiểm tra danh sách CIS Remediation
+      any_errors_fatal: true
       ansible.builtin.assert:
         that:
           - all_cis | length > 0
@@ -49,6 +78,15 @@
           {{ cis_ids | difference(all_cis) }}.
           Hiện có: {{ all_cis }}
         quiet: true
+
+    - name: Ghi nhận xác nhận để xuất báo cáo
+      ansible.builtin.set_fact:
+        run_hosts: "{{ ansible_play_hosts_all }}"
+        remediation_confirmed: true
+      run_once: true
+      delegate_to: localhost
+      delegate_facts: true
+
   tasks:
     - name: Chạy các script CIS Remediation
       ansible.builtin.script: "{{ remediate_dir }}/remediate_{{ item }}.sh"
@@ -60,27 +98,7 @@
       register: remediate_results
       changed_when: "'[REMEDIATED]' in (remediate_results.stdout | default(''))"
       failed_when: false
-    - name: Tạo nội dung báo cáo Remediation
-      ansible.builtin.set_fact:
-        report_text: |
-          ========== REMEDIATION REPORT - SERVER: {{ inventory_hostname }} ==========
-          {% for res in remediate_results.results %}
-          {{ '─' * 40 }}
-          CIS Remediate: {{ res.item }}
-          {% for line in res.stdout_lines | default([]) %}
-            {{ line }}
-          {% endfor %}
-          {% endfor %}
-          {{ '─' * 40 }}
-          TỔNG KẾT: {{ pass_count }} PASS | {{ remediated_count }} REMEDIATED | {{ fail_count }} FAIL
-      vars:
-        all_lines: "{{ remediate_results.results | map(attribute='stdout_lines', default=[]) | flatten | map('trim') | list }}"
-        pass_count: "{{ all_lines | select('match', '(?i)^\\[PASS\\]') | list | length }}"
-        remediated_count: "{{ all_lines | select('match', '(?i)^\\[REMEDIATED\\]') | list | length }}"
-        fail_count: "{{ all_lines | select('match', '(?i)^\\[FAIL\\]') | list | length }}"
-    - name: In báo cáo Remediation
-      ansible.builtin.debug:
-        msg: "{{ report_text.rstrip().split('\n') }}"
+
     - name: Tạo CSV rows
       vars:
         cis_catalog: "{{ lookup('ansible.builtin.file', project_dir ~ '/cis_catalog.json') | from_json }}"
@@ -99,39 +117,52 @@
           {% set rows.items = rows.items + [fields] %}
           {% endfor %}
           {% endfor %}
-          {% for fields in rows.items | sort(attribute='3,4') %}
+          {% for status in ['PASS', 'REMEDIATED', 'FAIL'] %}
+          {% for fields in rows.items | selectattr('5', 'equalto', status) | sort(attribute='3,4') %}
           {% for field in fields %}"{{ field | string | replace('"', '""') }}"{% if not loop.last %},{% endif %}{% endfor %}{{ '%c' | format(10) -}}
+          {% endfor %}
           {% endfor %}
 
 - name: Generate Remediation Reports
   hosts: localhost
   gather_facts: false
   vars:
-    report_dir: "{{ playbook_dir | dirname }}/reports"
+    report_root: "{{ playbook_dir | dirname }}"
+    report_path: "{{ report_root }}/{{ report_name if '/' in report_name else 'reports/' ~ report_name }}"
     run_hosts: "{{ hostvars['localhost']['run_hosts'] | default([]) }}"
+
+  pre_tasks:
+    - name: Dừng xuất báo cáo nếu chưa xác nhận remediation
+      ansible.builtin.meta: end_play
+      when: not (hostvars['localhost'].remediation_confirmed | default(false) | bool)
+
   tasks:
-    - name: Tạo thư mục reports
+    - name: Đặt tên báo cáo Remediation
+      ansible.builtin.set_fact:
+        report_name: >-
+          {{ report_file if report_file is defined else 'remediate_report_' ~
+              lookup('ansible.builtin.pipe', 'TZ=Asia/Ho_Chi_Minh date +%Y-%m-%d_%H-%M') ~ '.csv' }}
+
+    - name: Tạo thư mục chứa báo cáo
       ansible.builtin.file:
-        path: "{{ report_dir }}"
+        path: "{{ report_path | dirname }}"
         state: directory
         mode: '0755'
-    - name: Lưu báo cáo riêng từng server
-      ansible.builtin.copy:
-        dest: "{{ report_dir }}/remediate_{{ item }}.txt"
-        content: "{{ hostvars[item].report_text }}"
-      loop: "{{ run_hosts }}"
-      loop_control:
-        label: "{{ item }}"
-      when: hostvars[item].report_text is defined
+      when: report_path | dirname != report_root
+
     - name: Xuất CSV tổng hợp Remediation
       ansible.builtin.copy:
-        dest: "{{ report_dir }}/remediate_report.csv"
+        dest: "{{ report_path }}"
+        mode: '0644'
         content: |
           Server,ID,Name,Level,Type,Status,Message,Current,Expected
-          {% for h in run_hosts if hostvars[h].csv_rows is defined and hostvars[h].csv_rows | trim | length > 0 %}
-          {% if not loop.first %}
+          {% for h in run_hosts | sort if hostvars[h].csv_rows is defined and hostvars[h].csv_rows | trim | length > 0 %}
+          {{ hostvars[h].csv_rows | trim }}
+          {% if not loop.last %}
           ,,,,,,,,
           {% endif %}
-          {{ hostvars[h].csv_rows | trim }}
           {% endfor %}
 
+    - name: Hiển thị tên file báo cáo Remediation
+      ansible.builtin.debug:
+        msg: "{{ report_name }}"
