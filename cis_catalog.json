@@ -24,6 +24,11 @@
     "level": 1,
     "type": "Automated"
   },
+  "3.3": {
+    "name": "Ensure the Apache User Account Is Locked",
+    "level": 1,
+    "type": "Automated"
+  },
   "3.5": {
     "name": "Ensure the Group Is Set Correctly on Apache Directories and Files",
     "level": 1,
