@@ -19,6 +19,7 @@ Server,ID,Name,Level,Type,Status,Message,Current,Expected
 "Loadbalancer","5.17","Ensure HTTP Header Referrer-Policy is set appropriately","2","Manual","FAIL","Referrer-Policy is not configured","Not set","strict-origin-when-cross-origin"
 "Loadbalancer","5.18","Ensure HTTP Header Permissions-Policy is set appropriately","2","Manual","FAIL","Permissions-Policy check failed","local_directive_missing","compliant"
 "Loadbalancer","6.2","Ensure a Syslog Facility Is Configured for Error Logging","2","Manual","FAIL","ErrorLog syslog configuration","file-based","syslog"
+
 "Webserver1","2.2","Ensure the Log Config Module Is Enabled","1","Automated","PASS","log_config_module is loaded","loaded","loaded"
 "Webserver1","3.2","Ensure the Apache User Account Has an Invalid Shell","1","Automated","PASS","Apache user shell is invalid","/sbin/nologin","/sbin/nologin or /dev/null"
 "Webserver1","3.3","Ensure the Apache User Account Is Locked","1","Automated","PASS","Apache password is locked","LK","LK or L"
@@ -39,6 +40,7 @@ Server,ID,Name,Level,Type,Status,Message,Current,Expected
 "Webserver1","5.17","Ensure HTTP Header Referrer-Policy is set appropriately","2","Manual","FAIL","Referrer-Policy is not configured","Not set","strict-origin-when-cross-origin"
 "Webserver1","5.18","Ensure HTTP Header Permissions-Policy is set appropriately","2","Manual","FAIL","Permissions-Policy check failed","local_directive_missing","compliant"
 "Webserver1","6.2","Ensure a Syslog Facility Is Configured for Error Logging","2","Manual","FAIL","ErrorLog syslog configuration","file-based","syslog"
+
 "Webserver2","2.2","Ensure the Log Config Module Is Enabled","1","Automated","PASS","log_config_module is loaded","loaded","loaded"
 "Webserver2","3.2","Ensure the Apache User Account Has an Invalid Shell","1","Automated","PASS","Apache user shell is invalid","/sbin/nologin","/sbin/nologin or /dev/null"
 "Webserver2","3.3","Ensure the Apache User Account Is Locked","1","Automated","PASS","Apache password is locked","LK","LK or L"
