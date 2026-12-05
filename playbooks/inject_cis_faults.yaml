@@ -1,0 +1,143 @@
+---
+- name: Inject Apache CIS faults for Scenario 2
+  hosts: "{{ target | mandatory }}"
+  become: true
+  gather_facts: false
+
+  vars:
+    httpd_conf: /etc/httpd/conf/httpd.conf
+    fault_dir: /etc/httpd/cis-scenario-2
+    log_config_directive: '(?m)^([ \t]*LoadModule[ \t]+log_config_module[ \t]+[^\n]+)$'
+    # Directive do mod_log_config cung cấp, sẽ lỗi nếu module bị tắt
+    log_config_dependents: '(?m)^([ \t]*(?:LogFormat|CustomLog|TransferLog|CookieLog|BufferedLogs)[ \t]+[^\n]*)$'
+    root_directory_section: '(?m:^[ \t]*<Directory[ \t]+/[ \t]*>[^\n]*\n(?:(?!^[ \t]*</Directory>).)*?)'
+
+  tasks:
+    - name: Read Apache modules before injecting faults
+      ansible.builtin.command: httpd -M
+      register: apache_modules
+      changed_when: false
+
+    - name: CIS 2.2 - Find the active log_config LoadModule directive
+      ansible.builtin.shell: |
+        grep -lE '^[[:blank:]]*LoadModule[[:blank:]]+log_config_module[[:blank:]]' \
+          /etc/httpd/conf/httpd.conf /etc/httpd/conf.modules.d/*.conf
+      register: log_config_files
+      changed_when: false
+      failed_when: log_config_files.rc > 1
+
+    - name: CIS 2.2 - Find files using log_config directives
+      ansible.builtin.shell: |
+        grep -lE '^[[:blank:]]*(LogFormat|CustomLog|TransferLog|CookieLog|BufferedLogs)[[:blank:]]' \
+          /etc/httpd/conf/httpd.conf /etc/httpd/conf.d/*.conf || true
+      register: log_dependent_files
+      changed_when: false
+
+    - name: CIS 2.2 - Disable log_config module and its dependent directives
+      when:
+        - "'log_config_module (shared)' in apache_modules.stdout"
+        - log_config_files.stdout_lines | length == 1
+      block:
+        - name: Comment the LoadModule directive
+          ansible.builtin.replace:
+            path: "{{ log_config_files.stdout_lines[0] }}"
+            regexp: "{{ log_config_directive }}"
+            replace: '#\1'
+            backup: true
+          register: log_config_change
+
+        - name: Comment directives that require log_config
+          ansible.builtin.replace:
+            path: "{{ item }}"
+            regexp: "{{ log_config_dependents }}"
+            replace: '#\1'
+            backup: true
+          loop: "{{ log_dependent_files.stdout_lines }}"
+          register: log_dependents_change
+
+        - name: Verify Apache accepts the config without log_config
+          ansible.builtin.command: httpd -M
+          register: modified_modules
+          changed_when: false
+          failed_when: >-
+            modified_modules.rc != 0 or
+            'log_config_module' in modified_modules.stdout
+
+      rescue:
+        - name: Restore the LoadModule file
+          ansible.builtin.copy:
+            remote_src: true
+            src: "{{ log_config_change.backup_file }}"
+            dest: "{{ log_config_files.stdout_lines[0] }}"
+            mode: preserve
+          when: log_config_change.backup_file is defined
+
+        - name: Restore files with commented dependent directives
+          ansible.builtin.copy:
+            remote_src: true
+            src: "{{ item.backup_file }}"
+            dest: "{{ item.item }}"
+            mode: preserve
+          loop: "{{ log_dependents_change.results | default([]) }}"
+          when:
+            - item.backup_file is defined
+
+        - name: Report why CIS 2.2 could not be injected
+          ansible.builtin.debug:
+            msg: "CIS 2.2 skipped. Apache did not accept the configuration without log_config."
+
+    - name: CIS 2.2 - Report when the active module cannot be disabled this way
+      ansible.builtin.debug:
+        msg: "CIS 2.2 skipped. Expected a shared module and exactly one active LoadModule file."
+      when:
+        - "'log_config_module' in apache_modules.stdout"
+        - "'log_config_module (shared)' not in apache_modules.stdout or log_config_files.stdout_lines | length != 1"
+
+    - name: CIS 4.1 - Change default denial to localhost-only access
+      ansible.builtin.replace:
+        path: "{{ httpd_conf }}"
+        after: "{{ root_directory_section }}"
+        before: '(?m:^[ \t]*</Directory[ \t]*>)'
+        regexp: '^([ \t]*)Require[ \t]+all[ \t]+denied[ \t]*$'
+        replace: '\1Require local'
+        validate: 'httpd -t -f %s'
+        backup: true
+
+    - name: CIS 3.2 - Set the Apache user shell to /bin/false
+      ansible.builtin.user:
+        name: apache
+        shell: /bin/false
+
+    - name: CIS 3.3 - Read Apache password status
+      ansible.builtin.command: passwd -S apache
+      register: apache_password
+      changed_when: false
+
+    - name: CIS 3.3 - Set a temporary random password
+      ansible.builtin.shell: |
+        set -o pipefail
+        openssl rand -hex 32 | sed 's/^/apache:/' | chpasswd
+      args:
+        executable: /bin/bash
+      when: apache_password.stdout.split()[1] not in ['P', 'PS']
+      no_log: true
+
+    - name: Create a directory for the permission tests
+      ansible.builtin.file:
+        path: "{{ fault_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: CIS 3.5, 3.6 and 3.11 - Create files with incorrect ownership or permissions
+      ansible.builtin.copy:
+        dest: "{{ fault_dir }}/{{ item.name }}"
+        content: "Scenario 2 test file\n"
+        owner: root
+        group: "{{ item.group }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {name: cis-3.5-wrong-group.txt, group: apache, mode: '0644'}
+        - {name: cis-3.6-other-write.txt, group: root, mode: '0646'}
+        - {name: cis-3.11-group-write.txt, group: root, mode: '0664'}
