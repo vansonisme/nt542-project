@@ -1,0 +1,63 @@
+========== AUDIT REPORT - SERVER: webserver2 ==========
+────────────────────────────────────────
+CIS Check: 2.2
+  [PASS] log_config_module is loaded (Current: loaded | Expected: loaded)
+────────────────────────────────────────
+CIS Check: 2.4
+  [FAIL] status_module is enabled (Current: enabled | Expected: disabled)
+────────────────────────────────────────
+CIS Check: 2.5
+  [FAIL] Autoindex module is enabled (Current: Loaded | Expected: Disabled)
+────────────────────────────────────────
+CIS Check: 2.8
+  [FAIL] info_module is enabled (Current: enabled | Expected: disabled)
+────────────────────────────────────────
+CIS Check: 3.2
+  [PASS] Apache user shell is invalid (Current: /sbin/nologin | Expected: /sbin/nologin or /dev/null)
+────────────────────────────────────────
+CIS Check: 3.3
+  [PASS] Apache password is locked (Current: LK | Expected: LK or L)
+────────────────────────────────────────
+CIS Check: 3.5
+  [PASS] Apache files group ownership (Current: 0 | Expected: 0)
+────────────────────────────────────────
+CIS Check: 3.6
+  [PASS] Other write access on Apache directories and files is restricted (Current: 0 writable objects | Expected: 0)
+────────────────────────────────────────
+CIS Check: 3.11
+  [PASS] Group write permissions in /etc/httpd: none (Current: none | Expected: none)
+────────────────────────────────────────
+CIS Check: 4.1
+  [PASS] OS root directory access is denied (Current: protected | Expected: protected)
+────────────────────────────────────────
+CIS Check: 5.4
+  [FAIL] Default HTML content (welcome.conf) (Current: enabled | Expected: disabled or absent)
+────────────────────────────────────────
+CIS Check: 5.8
+  [FAIL] TraceEnable is not disabled in Global Context (Current: Not set | Expected: off)
+────────────────────────────────────────
+CIS Check: 5.15
+  [FAIL] Listen directive IP binding (Current: unrestricted | Expected: restricted)
+────────────────────────────────────────
+CIS Check: 5.17
+  [FAIL] Referrer-Policy is not configured (Current: Not set | Expected: strict-origin-when-cross-origin)
+────────────────────────────────────────
+CIS Check: 5.18
+  [FAIL] Permissions-Policy check failed (Current: local_directive_missing | Expected: compliant)
+────────────────────────────────────────
+CIS Check: 6.2
+  [FAIL] ErrorLog syslog configuration (Current: file-based | Expected: syslog)
+────────────────────────────────────────
+CIS Check: 6.6
+  [FAIL] ModSecurity module status (Current: not_loaded | Expected: loaded)
+────────────────────────────────────────
+CIS Check: 7.1
+  [FAIL] Active encryption module is missing (Current: none | Expected: ssl_module or nss_module)
+────────────────────────────────────────
+CIS Check: 9.4
+  [FAIL] KeepAliveTimeout is not explicitly configured (Current: Not set | Expected: <= 15)
+────────────────────────────────────────
+CIS Check: 10.4
+  [FAIL] LimitRequestBody check failed (Current: missing | Expected: 1-102400)
+────────────────────────────────────────
+TỔNG KẾT: 7 PASS | 13 FAIL
