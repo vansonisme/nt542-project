@@ -125,7 +125,7 @@
       ansible.builtin.copy:
         dest: "{{ report_dir }}/audit_report.csv"
         content: |
-          Server,CIS ID,CIS Name,LEVEL,TYPE,Status,Message,Current,Expected
+          Server,ID,Name,Level,Type,Status,Message,Current,Expected
           {% for h in run_hosts if hostvars[h].csv_rows is defined and hostvars[h].csv_rows | trim | length > 0 %}
           {% if not loop.first %}
           ,,,,,,,,
