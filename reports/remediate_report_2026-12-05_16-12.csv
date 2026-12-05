@@ -7,7 +7,7 @@ Server,ID,Name,Level,Type,Status,Message,Current,Expected
 "Loadbalancer","9.4","Ensure KeepAliveTimeout is Set to a Value of 15 or Less","1","Automated","REMEDIATED","KeepAliveTimeout has been configured successfully","15","<= 15"
 "Loadbalancer","5.4","Ensure Default HTML Content Is Removed","1","Manual","REMEDIATED","Default HTML content (welcome.conf)","disabled","disabled or absent"
 "Loadbalancer","5.15","Ensure the IP Addresses for Listening for Requests Are Specified","2","Automated","REMEDIATED","Listen directive IP binding","restricted","restricted"
-"Loadbalancer","6.6","Ensure ModSecurity Is Installed and Enabled","2","Automated","PASS","ModSecurity module status already compliant","loaded","loaded"
+"Loadbalancer","6.6","Ensure ModSecurity Is Installed and Enabled","2","Automated","REMEDIATED","ModSecurity module status already compliant","loaded","loaded"
 "Loadbalancer","10.4","Ensure the LimitRequestBody Directive is Set to 102400 or Less but not 0","2","Automated","REMEDIATED","LimitRequestBody set to 102400 and Apache reloaded","compliant","1-102400"
 "Loadbalancer","6.2","Ensure a Syslog Facility Is Configured for Error Logging","2","Manual","REMEDIATED","ErrorLog syslog configuration","syslog","syslog"
 "Loadbalancer","5.17","Ensure HTTP Header Referrer-Policy is set appropriately","2","Manual","REMEDIATED","Referrer-Policy has been configured successfully","strict-origin-when-cross-origin","strict-origin-when-cross-origin"
