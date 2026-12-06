@@ -1,0 +1,4 @@
+Host,Passed,Failed,No result,Total
+"loadbalancer","13","7","0","20"
+"webserver1","13","7","0","20"
+"webserver2","13","7","0","20"
