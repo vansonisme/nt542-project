@@ -65,6 +65,10 @@
         quiet: true
 
   tasks:
+    - name: Ghi nhận số mục CIS được chọn
+      ansible.builtin.set_fact:
+        selected_cis_count: "{{ cis_ids | length }}"
+
     - name: Chạy các script CIS audit
       ansible.builtin.script: "{{ audit_dir }}/audit_{{ item }}.sh"
       args:
@@ -87,6 +91,20 @@
           {%- endfor -%}
           {{ failed.ids | unique | list }}
 
+    - name: Đếm kết quả theo mục CIS
+      ansible.builtin.set_fact:
+        audit_counts: >-
+          {%- set counts = namespace(passed=0, failed=0) -%}
+          {%- for result in audit_results.results -%}
+          {%- set lines = result.stdout_lines | default([]) -%}
+          {%- if lines | select('match', '^\\[FAIL\\]') | list -%}
+          {%- set counts.failed = counts.failed + 1 -%}
+          {%- elif lines | select('match', '^\\[PASS\\]') | list -%}
+          {%- set counts.passed = counts.passed + 1 -%}
+          {%- endif -%}
+          {%- endfor -%}
+          {{ {'passed': counts.passed, 'failed': counts.failed, 'total': audit_results.results | length} }}
+
     - name: Tạo CSV rows
       vars:
         cis_catalog: "{{ lookup('ansible.builtin.file', project_dir ~ '/cis_catalog.json') | from_json }}"
@@ -98,7 +116,7 @@
           {% set cis_id = res.item | string %}
           {% set metadata = cis_catalog.get(cis_id, {}) %}
           {% for line in res.stdout_lines | default([]) if line.startswith(('[PASS]', '[FAIL]')) %}
-          {% set status = line[1:].split(']', 1)[0] %}
+          {% set status = 'PASSED' if line.startswith('[PASS]') else 'FAILED' %}
           {% set message = (line.split(']', 1) | last) | trim %}
           {% set details = (message | regex_findall(details_pattern) | first) | default([message, '', '']) %}
           {% set fields = [inventory_hostname[:1] | upper ~ inventory_hostname[1:], cis_id, metadata.get('name', ''), metadata.get('level', '') | string, metadata.get('type', ''), status, details[0] | trim, details[1] | trim, details[2] | trim] %}
@@ -115,6 +133,7 @@
   vars:
     report_root: "{{ playbook_dir | dirname }}"
     report_path: "{{ report_root }}/{{ report_name if '/' in report_name else 'reports/' ~ report_name }}"
+    summary_name: "{{ report_name | regex_replace('[.]csv$', '_summary.csv') }}"
     run_hosts: "{{ hostvars['localhost']['run_hosts'] | default([]) }}"
 
   tasks:
@@ -168,4 +187,41 @@
           ansible-playbook playbooks/remediate.yaml -e {{ {'plan': remediation_plan} | to_json | quote }}
           {%- endif -%}
       ansible.builtin.debug:
-        msg: "{{ [report_name, remediation_command] if remediation_plan else report_name }}"
+        msg: "{{ [report_name, summary_name] + ([remediation_command] if remediation_plan else []) }}"
+
+    - name: Lưu và hiển thị bảng tổng hợp theo máy
+      when: run_hosts | length > 0
+      vars:
+        summary_path: "{{ report_path | regex_replace('[.]csv$', '_summary.csv') }}"
+        summary_columns: "{{ ['Host', 'Passed', 'Failed', 'No result', 'Total'] }}"
+        summary_rows: >-
+          {%- set summary = namespace(rows=[]) -%}
+          {%- for host in run_hosts | sort -%}
+          {%- set counts = hostvars[host].audit_counts | default({}) -%}
+          {%- set total = hostvars[host].selected_cis_count | default(counts.total | default(none)) -%}
+          {%- set missing = total - ((counts.passed | default(0)) + (counts.failed | default(0))) if total is not none else '—' -%}
+          {%- set summary.rows = summary.rows + [[host, counts.passed | default(0), counts.failed | default(0), missing, total if total is not none else '—']] -%}
+          {%- endfor -%}
+          {{ summary.rows }}
+      block:
+        - name: Xuất CSV tổng hợp theo máy
+          ansible.builtin.copy:
+            dest: "{{ summary_path }}"
+            mode: '0644'
+            content: |
+              {{ summary_columns | join(',') }}
+              {% for row in summary_rows %}
+              {% for field in row %}"{{ field | string | replace('"', '""') }}"{% if not loop.last %},{% endif %}{% endfor %}{{ '%c' | format(10) -}}
+              {% endfor %}
+
+        - name: Hiển thị bảng tổng hợp Audit theo máy
+          vars:
+            host_width: "{{ ([4] + (run_hosts | map('length') | list)) | max }}"
+            row_format: "%-{{ host_width }}s  %6s  %6s  %9s  %5s"
+          ansible.builtin.debug:
+            msg: |
+              {{ row_format | format(*summary_columns) }}
+              {{ '─' * (host_width | int + 34) }}
+              {% for row in summary_rows %}
+              {{ row_format | format(*row) }}
+              {% endfor %}

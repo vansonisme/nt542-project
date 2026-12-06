@@ -88,6 +88,10 @@
       delegate_facts: true
 
   tasks:
+    - name: Ghi nhận số mục CIS được chọn
+      ansible.builtin.set_fact:
+        selected_cis_count: "{{ cis_ids | length }}"
+
     - name: Chạy các script CIS Remediation
       ansible.builtin.script: "{{ remediate_dir }}/remediate_{{ item }}.sh"
       args:
@@ -98,6 +102,22 @@
       register: remediate_results
       changed_when: "'[REMEDIATED]' in (remediate_results.stdout | default(''))"
       failed_when: false
+
+    - name: Đếm kết quả theo mục CIS
+      ansible.builtin.set_fact:
+        remediate_counts: >-
+          {%- set counts = namespace(passed=0, remediated=0, failed=0) -%}
+          {%- for result in remediate_results.results -%}
+          {%- set lines = result.stdout_lines | default([]) | map('trim') | list -%}
+          {%- if lines | select('match', '(?i)^\\[FAIL\\]') | list -%}
+          {%- set counts.failed = counts.failed + 1 -%}
+          {%- elif lines | select('match', '(?i)^\\[REMEDIATED\\]') | list -%}
+          {%- set counts.remediated = counts.remediated + 1 -%}
+          {%- elif lines | select('match', '(?i)^\\[PASS\\]') | list -%}
+          {%- set counts.passed = counts.passed + 1 -%}
+          {%- endif -%}
+          {%- endfor -%}
+          {{ {'passed': counts.passed, 'remediated': counts.remediated, 'failed': counts.failed, 'total': remediate_results.results | length} }}
 
     - name: Tạo CSV rows
       vars:
@@ -110,14 +130,15 @@
           {% set cis_id = res.item | string %}
           {% set metadata = cis_catalog.get(cis_id, {}) %}
           {% for line in res.stdout_lines | default([]) | map('trim') | select('match', '(?i)^\[(PASS|REMEDIATED|FAIL)\]') %}
-          {% set status = line[1:].split(']', 1)[0] | upper %}
+          {% set script_status = line[1:].split(']', 1)[0] | upper %}
+          {% set status = {'PASS': 'PASSED', 'FAIL': 'FAILED', 'REMEDIATED': 'REMEDIATED'}[script_status] %}
           {% set message = (line.split(']', 1) | last) | trim %}
           {% set details = (message | regex_findall(details_pattern) | first) | default([message, '', '']) %}
           {% set fields = [inventory_hostname[:1] | upper ~ inventory_hostname[1:], cis_id, metadata.get('name', ''), metadata.get('level', '') | string, metadata.get('type', ''), status, details[0] | trim, details[1] | trim, details[2] | trim] %}
           {% set rows.items = rows.items + [fields] %}
           {% endfor %}
           {% endfor %}
-          {% for status in ['PASS', 'REMEDIATED', 'FAIL'] %}
+          {% for status in ['REMEDIATED', 'PASSED', 'FAILED'] %}
           {% for fields in rows.items | selectattr('5', 'equalto', status) | sort(attribute='3,4') %}
           {% for field in fields %}"{{ field | string | replace('"', '""') }}"{% if not loop.last %},{% endif %}{% endfor %}{{ '%c' | format(10) -}}
           {% endfor %}
@@ -129,6 +150,7 @@
   vars:
     report_root: "{{ playbook_dir | dirname }}"
     report_path: "{{ report_root }}/{{ report_name if '/' in report_name else 'reports/' ~ report_name }}"
+    summary_name: "{{ report_name | regex_replace('[.]csv$', '_summary.csv') }}"
     run_hosts: "{{ hostvars['localhost']['run_hosts'] | default([]) }}"
 
   pre_tasks:
@@ -165,4 +187,41 @@
 
     - name: Hiển thị tên file báo cáo Remediation
       ansible.builtin.debug:
-        msg: "{{ report_name }}"
+        msg: "{{ [report_name, summary_name] }}"
+
+    - name: Lưu và hiển thị bảng tổng hợp theo máy
+      when: run_hosts | length > 0
+      vars:
+        summary_path: "{{ report_path | regex_replace('[.]csv$', '_summary.csv') }}"
+        summary_columns: "{{ ['Host', 'Remediated', 'Already passed', 'Failed', 'No result', 'Total'] }}"
+        summary_rows: >-
+          {%- set summary = namespace(rows=[]) -%}
+          {%- for host in run_hosts | sort -%}
+          {%- set counts = hostvars[host].remediate_counts | default({}) -%}
+          {%- set total = hostvars[host].selected_cis_count | default(counts.total | default(none)) -%}
+          {%- set missing = total - ((counts.remediated | default(0)) + (counts.passed | default(0)) + (counts.failed | default(0))) if total is not none else '—' -%}
+          {%- set summary.rows = summary.rows + [[host, counts.remediated | default(0), counts.passed | default(0), counts.failed | default(0), missing, total if total is not none else '—']] -%}
+          {%- endfor -%}
+          {{ summary.rows }}
+      block:
+        - name: Xuất CSV tổng hợp theo máy
+          ansible.builtin.copy:
+            dest: "{{ summary_path }}"
+            mode: '0644'
+            content: |
+              {{ summary_columns | join(',') }}
+              {% for row in summary_rows %}
+              {% for field in row %}"{{ field | string | replace('"', '""') }}"{% if not loop.last %},{% endif %}{% endfor %}{{ '%c' | format(10) -}}
+              {% endfor %}
+
+        - name: Hiển thị bảng tổng hợp Remediation theo máy
+          vars:
+            host_width: "{{ ([4] + (run_hosts | map('length') | list)) | max }}"
+            row_format: "%-{{ host_width }}s  %10s  %14s  %6s  %9s  %5s"
+          ansible.builtin.debug:
+            msg: |
+              {{ row_format | format(*summary_columns) }}
+              {{ '─' * (host_width | int + 54) }}
+              {% for row in summary_rows %}
+              {{ row_format | format(*row) }}
+              {% endfor %}
